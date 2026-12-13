@@ -86,6 +86,10 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
      * 是否包含新字段 scanStats，如果旧版本没有该字段则值为空
      */
     private boolean scanStatsExists;
+    /**
+     * Whether the FE's AuditEvent has errorMessage; on an FE without it the column is NULL.
+     */
+    private boolean errorMessageExists;
 
     @Override
     public void init(PluginInfo info, PluginContext ctx) throws PluginException {
@@ -107,6 +111,7 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
             hitMVsExists = hasField(AuditEvent.class, "hitMVs");
             queriedRelationsExists = hasField(AuditEvent.class, "queriedRelations");
             scanStatsExists = hasField(AuditEvent.class, "scanStats");
+            errorMessageExists = hasField(AuditEvent.class, "errorMessage");
 
             isInit = true;
         }
@@ -182,6 +187,7 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
         String hitMVsVal = hitMVsExists ? event.hitMVs : "";
         String queriedRelationsVal = queriedRelationsExists ? getQueriedRelationsJson(event) : "null";
         String scanStatsVal = scanStatsExists ? getScanStatsJson(event) : "null";
+        String errorMessageVal = errorMessageExists ? getErrorMessageJson(event) : "null";
         String content = "{\"queryId\":" + jsonString(getQueryId(queryType, event)) + "," +
                 "\"timestamp\":" + jsonString(longToTimeString(event.timestamp)) + "," +
                 "\"queryType\":" + jsonString(queryType) + "," +
@@ -193,6 +199,7 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
                 "\"db\":" + jsonString(event.db) + "," +
                 "\"state\":" + jsonString(event.state) + "," +
                 "\"errorCode\":" + jsonString(event.errorCode) + "," +
+                "\"errorMessage\":" + errorMessageVal + "," +
                 "\"queryTime\":" + event.queryTime + "," +
                 "\"scanBytes\":" + event.scanBytes + "," +
                 "\"scanRows\":" + event.scanRows + "," +
@@ -348,6 +355,25 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
                     .collect(Collectors.joining(",")) + "]";
         } catch (Exception e) {
             LOG.debug("encounter exception when getting queriedRelations from audit event", e);
+            return "null";
+        }
+    }
+
+    /**
+     * The FE's message for a failed statement, empty when it succeeded. The FE has already shortened it
+     * (audit_log_error_message_max_length) and redacted credentials in it; it is cut like stmt so that the row
+     * always fits the column. Read by reflection: the field is newer than the FE jar this plugin compiles against.
+     */
+    private String getErrorMessageJson(AuditEvent event) {
+        try {
+            Field errorMessageField = AuditEvent.class.getDeclaredField("errorMessage");
+            Object value = errorMessageField.get(event);
+            if (!(value instanceof String)) {
+                return "null";
+            }
+            return jsonString(truncateByBytes((String) value));
+        } catch (Exception e) {
+            LOG.debug("encounter exception when getting errorMessage from audit event", e);
             return "null";
         }
     }
