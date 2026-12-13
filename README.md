@@ -257,6 +257,10 @@ For connection, StarRocks 3.0.6+ supports printing successful/failed connection 
 
 ### Release Notes:
 
+##### AuditLoader  v4.2.3
+
+1. Every string field is now written as an escaped JSON string, and each batch is sent as UTF-8. Before, one statement with a double quote, a backslash or a raw newline (the FE keeps one after each `--` comment) made the Stream Load of its whole batch fail, and on an FE whose default charset is not UTF-8 every non-ASCII character was loaded as `?`.
+
 ##### AuditLoader  v4.2.2
 
 1. Adapted to the StarRocks audit log ScanStats field: per scan node read statistics (table, connector, physical/logical/output rows, remote/cache bytes) for each execution attempt, loaded into a `JSON` column. FE versions without this field load `NULL`.

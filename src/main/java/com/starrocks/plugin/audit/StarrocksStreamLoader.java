@@ -171,7 +171,7 @@ public class StarrocksStreamLoader {
             // send data to be
             BufferedOutputStream bos = new BufferedOutputStream(beConn.getOutputStream());
             String content = "[" + sb.toString() + "]";
-            bos.write(content.getBytes());
+            bos.write(content.getBytes(StandardCharsets.UTF_8));
             bos.close();
 
             // get respond
