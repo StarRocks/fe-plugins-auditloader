@@ -86,6 +86,10 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
      * 是否包含新字段 scanStats，如果旧版本没有该字段则值为空
      */
     private boolean scanStatsExists;
+    /**
+     * Whether the FE's AuditEvent has errorMessage; on an FE without it the column is NULL.
+     */
+    private boolean errorMessageExists;
 
     @Override
     public void init(PluginInfo info, PluginContext ctx) throws PluginException {
@@ -107,6 +111,7 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
             hitMVsExists = hasField(AuditEvent.class, "hitMVs");
             queriedRelationsExists = hasField(AuditEvent.class, "queriedRelations");
             scanStatsExists = hasField(AuditEvent.class, "scanStats");
+            errorMessageExists = hasField(AuditEvent.class, "errorMessage");
 
             isInit = true;
         }
@@ -182,17 +187,19 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
         String hitMVsVal = hitMVsExists ? event.hitMVs : "";
         String queriedRelationsVal = queriedRelationsExists ? getQueriedRelationsJson(event) : "null";
         String scanStatsVal = scanStatsExists ? getScanStatsJson(event) : "null";
-        String content = "{\"queryId\":\"" + getQueryId(queryType, event) + "\"," +
-                "\"timestamp\":\"" + longToTimeString(event.timestamp) + "\"," +
-                "\"queryType\":\"" + queryType + "\"," +
-                "\"clientIp\":\"" + event.clientIp + "\"," +
-                "\"user\":\"" + event.user + "\"," +
-                "\"authorizedUser\":\"" + event.authorizedUser + "\"," +
-                "\"resourceGroup\":\"" + event.resourceGroup + "\"," +
-                "\"catalog\":\"" + event.catalog + "\"," +
-                "\"db\":\"" + event.db + "\"," +
-                "\"state\":\"" + event.state + "\"," +
-                "\"errorCode\":\"" + event.errorCode + "\"," +
+        String errorMessageVal = errorMessageExists ? getErrorMessageJson(event) : "null";
+        String content = "{\"queryId\":" + jsonString(getQueryId(queryType, event)) + "," +
+                "\"timestamp\":" + jsonString(longToTimeString(event.timestamp)) + "," +
+                "\"queryType\":" + jsonString(queryType) + "," +
+                "\"clientIp\":" + jsonString(event.clientIp) + "," +
+                "\"user\":" + jsonString(event.user) + "," +
+                "\"authorizedUser\":" + jsonString(event.authorizedUser) + "," +
+                "\"resourceGroup\":" + jsonString(event.resourceGroup) + "," +
+                "\"catalog\":" + jsonString(event.catalog) + "," +
+                "\"db\":" + jsonString(event.db) + "," +
+                "\"state\":" + jsonString(event.state) + "," +
+                "\"errorCode\":" + jsonString(event.errorCode) + "," +
+                "\"errorMessage\":" + errorMessageVal + "," +
                 "\"queryTime\":" + event.queryTime + "," +
                 "\"scanBytes\":" + event.scanBytes + "," +
                 "\"scanRows\":" + event.scanRows + "," +
@@ -201,21 +208,65 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
                 "\"memCostBytes\":" + event.memCostBytes + "," +
                 "\"stmtId\":" + event.stmtId + "," +
                 "\"isQuery\":" + isQuery + "," +
-                "\"feIp\":\"" + event.feIp + "\"," +
-                "\"stmt\":\"" + truncateByBytes(event.stmt) + "\"," +
-                "\"digest\":\"" + event.digest + "\"," +
-                "\"planCpuCosts\":" + event.planCpuCosts + "," +
-                "\"planMemCosts\":" + event.planMemCosts + "," +
+                "\"feIp\":" + jsonString(event.feIp) + "," +
+                "\"stmt\":" + jsonString(truncateByBytes(event.stmt)) + "," +
+                "\"digest\":" + jsonString(event.digest) + "," +
+                "\"planCpuCosts\":" + jsonDouble(event.planCpuCosts) + "," +
+                "\"planMemCosts\":" + jsonDouble(event.planMemCosts) + "," +
                 "\"pendingTimeMs\":" + event.pendingTimeMs + "," +
-                "\"candidateMVs\":\"" + candidateMvsVal + "\"," +
-                "\"hitMvs\":\"" + hitMVsVal + "\"," +
+                "\"candidateMVs\":" + jsonString(candidateMvsVal) + "," +
+                "\"hitMvs\":" + jsonString(hitMVsVal) + "," +
                 "\"QueriedRelations\":" + queriedRelationsVal + "," +
-                "\"warehouse\":\"" + event.warehouse + "\"," +
+                "\"warehouse\":" + jsonString(event.warehouse) + "," +
                 "\"ScanStats\":" + scanStatsVal + "}";
         if (auditBuffer.length() > 0) {
             auditBuffer.append(",");
         }
         auditBuffer.append(content);
+    }
+
+    /**
+     * A JSON string literal, quotes included. The whole batch is one JSON array, so a single statement with a quote,
+     * a backslash or a control character (the FE keeps a newline after each "--" comment) would otherwise make the
+     * batch invalid, and StarRocks rejects the whole load. A null becomes the text "null", as before.
+     */
+    static String jsonString(Object value) {
+        String s = String.valueOf(value);
+        StringBuilder sb = new StringBuilder(s.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':
+                    sb.append("\\\"");
+                    break;
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    /** NaN and infinity are not valid JSON numbers: write them as null. */
+    static String jsonDouble(double value) {
+        return Double.isNaN(value) || Double.isInfinite(value) ? "null" : String.valueOf(value);
     }
 
     private String getQueryId(String prefix, AuditEvent event) {
@@ -256,13 +307,13 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
     }
 
     private String truncateByBytes(String str) {
-        int maxLen = Math.min(conf.maxStmtLength, str.getBytes().length);
-        if (maxLen >= str.getBytes().length) {
+        byte[] sb = str.getBytes(StandardCharsets.UTF_8);
+        int maxLen = Math.min(conf.maxStmtLength, sb.length);
+        if (maxLen >= sb.length) {
             return str;
         }
         Charset utf8Charset = StandardCharsets.UTF_8;
         CharsetDecoder decoder = utf8Charset.newDecoder();
-        byte[] sb = str.getBytes();
         ByteBuffer buffer = ByteBuffer.wrap(sb, 0, maxLen);
         CharBuffer charBuffer = CharBuffer.allocate(maxLen);
         decoder.onMalformedInput(CodingErrorAction.IGNORE);
@@ -300,10 +351,29 @@ public class AuditLoaderPlugin extends Plugin implements AuditPlugin {
                 return "null";
             }
             return "[" + queriedRelations.stream()
-                    .map(relation -> "\"" + relation + "\"")
+                    .map(AuditLoaderPlugin::jsonString)
                     .collect(Collectors.joining(",")) + "]";
         } catch (Exception e) {
             LOG.debug("encounter exception when getting queriedRelations from audit event", e);
+            return "null";
+        }
+    }
+
+    /**
+     * The FE's message for a failed statement, empty when it succeeded. The FE has already shortened it
+     * (audit_log_error_message_max_length) and redacted credentials in it; it is cut like stmt so that the row
+     * always fits the column. Read by reflection: the field is newer than the FE jar this plugin compiles against.
+     */
+    private String getErrorMessageJson(AuditEvent event) {
+        try {
+            Field errorMessageField = AuditEvent.class.getDeclaredField("errorMessage");
+            Object value = errorMessageField.get(event);
+            if (!(value instanceof String)) {
+                return "null";
+            }
+            return jsonString(truncateByBytes((String) value));
+        } catch (Exception e) {
+            LOG.debug("encounter exception when getting errorMessage from audit event", e);
             return "null";
         }
     }

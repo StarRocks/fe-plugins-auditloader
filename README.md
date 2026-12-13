@@ -53,7 +53,8 @@ CREATE TABLE starrocks_audit_db__.starrocks_audit_tbl__ (
   `hitMvs` varchar(65533) NULL COMMENT "List of hit MVs",
   `QueriedRelations` ARRAY<VARCHAR(65533)> NULL COMMENT "Tables and views directly accessed by the query",
   `warehouse` VARCHAR(128) NULL COMMENT "Warehouse name",
-  `ScanStats` JSON NULL COMMENT "Read statistics of each scan node, per execution attempt"
+  `ScanStats` JSON NULL COMMENT "Read statistics of each scan node, per execution attempt",
+  `errorMessage` VARCHAR(1048576) NULL COMMENT "Error message of a failed statement"
 ) ENGINE = OLAP
 DUPLICATE KEY (`queryId`, `timestamp`, `queryType`)
 COMMENT "Audit log table"
@@ -256,6 +257,18 @@ The `queryType` types supported in the StarRocks audit table include: query, slo
 For connection, StarRocks 3.0.6+ supports printing successful/failed connection information when a client connects in `fe.audit.log`. You can configure `audit_log_modules=slow_query,query,connection` in `fe.conf` and then restart FE to enable it. After enabling connection information, the AuditLoader plugin can also collect this type of client connection information and load it into the table `starrocks_audit_tbl__`. After loading, the `queryType` field of the audit table for this type of information will be connection, which you can use to audit user login information.
 
 ### Release Notes:
+
+##### AuditLoader  v4.2.3
+
+1. Every string field is now written as an escaped JSON string, and each batch is sent as UTF-8. Before, one statement with a double quote, a backslash or a raw newline (the FE keeps one after each `--` comment) made the Stream Load of its whole batch fail, and on an FE whose default charset is not UTF-8 every non-ASCII character was loaded as `?`.
+
+2. Adapted to the StarRocks audit log ErrorMessage field: the error message of a failed statement, loaded into a new `errorMessage` column (empty for a statement that succeeded). The FE shortens it (`audit_log_error_message_max_length`) and redacts credentials in it; the plugin cuts it like `stmt` (`max_stmt_length`). FE versions without this field load `NULL`.
+
+   The audit table must have the `errorMessage` column, otherwise the Stream Load fails. For an existing audit table, add it before upgrading the plugin:
+
+   ```SQL
+   ALTER TABLE starrocks_audit_db__.starrocks_audit_tbl__ ADD COLUMN `errorMessage` VARCHAR(1048576) NULL COMMENT "Error message of a failed statement" AFTER `ScanStats`;
+   ```
 
 ##### AuditLoader  v4.2.2
 
